@@ -13,6 +13,11 @@ const LIMITS = Object.freeze({
   MAX_INPUT_ESTIMATE: 16000
 });
 
+/**
+ * Estimate the size of a text-only Gemini request.
+ * This is a conservative estimate, not an exact
+ * Gemini tokenizer calculation.
+ */
 function estimateInputTokens(
   systemInstruction,
   contents
@@ -22,11 +27,12 @@ function estimateInputTokens(
     JSON.stringify(contents || "")
   ].join("\n");
 
-  // Deliberately conservative byte-based
-  // estimate for text-only prompts.
   return Buffer.byteLength(text, "utf8") + 256;
 }
 
+/**
+ * Reserve quota before contacting Gemini.
+ */
 async function reserveRequest(
   userId,
   modelName,
@@ -55,30 +61,34 @@ async function reserveRequest(
   return db.withTransaction(async (client) => {
 
     // Serialize quota reservations across
-    // backend instances sharing this database.
+    // all backend instances.
     await client.query(
-      "SELECT pg_advisory_xact_lock(48291031)"
+      "SELECT pg_advisory_xact_lock($1::bigint)",
+      [48291031]
     );
 
     const result = await client.query(`
-      WITH clock AS (
-        SELECT clock_timestamp() AS current_time
+      WITH quota_clock AS (
+        SELECT clock_timestamp() AS request_time
       ),
+
       boundaries AS (
         SELECT
-          current_time,
+          qc.request_time,
 
-          current_time - INTERVAL '60 seconds'
+          qc.request_time - INTERVAL '60 seconds'
             AS minute_start,
 
-          date_trunc(
-            'day',
-            current_time AT TIME ZONE
-              'America/Los_Angeles'
-          ) AT TIME ZONE
-            'America/Los_Angeles' AS day_start
+          (
+            date_trunc(
+              'day',
+              qc.request_time AT TIME ZONE
+                'America/Los_Angeles'
+            ) AT TIME ZONE
+                'America/Los_Angeles'
+          ) AS day_start
 
-        FROM clock
+        FROM quota_clock qc
       )
 
       SELECT
@@ -92,12 +102,12 @@ async function reserveRequest(
         )::integer AS global_rpd,
 
         COUNT(*) FILTER (
-          WHERE q.user_id = $1
+          WHERE q.user_id = $1::uuid
             AND q.created_at >= b.minute_start
         )::integer AS user_rpm,
 
         COUNT(*) FILTER (
-          WHERE q.user_id = $1
+          WHERE q.user_id = $1::uuid
             AND q.created_at >= b.day_start
         )::integer AS user_rpd,
 
@@ -125,6 +135,7 @@ async function reserveRequest(
 
     const usage = result.rows[0];
 
+    // Global daily protection.
     if (
       Number(usage.global_rpd) >=
       LIMITS.GLOBAL_RPD
@@ -136,6 +147,7 @@ async function reserveRequest(
       );
     }
 
+    // Individual daily protection.
     if (
       Number(usage.user_rpd) >=
       LIMITS.USER_RPD
@@ -147,6 +159,7 @@ async function reserveRequest(
       );
     }
 
+    // Global requests per minute.
     if (
       Number(usage.global_rpm) >=
       LIMITS.GLOBAL_RPM
@@ -158,6 +171,7 @@ async function reserveRequest(
       );
     }
 
+    // Individual requests per minute.
     if (
       Number(usage.user_rpm) >=
       LIMITS.USER_RPM
@@ -169,6 +183,7 @@ async function reserveRequest(
       );
     }
 
+    // Global input-token protection.
     if (
       Number(usage.global_tpm) +
         estimatedInputTokens >
@@ -181,6 +196,7 @@ async function reserveRequest(
       );
     }
 
+    // Reserve the request atomically.
     const reservation = await client.query(`
       INSERT INTO public.ai_quota_requests (
         user_id,
@@ -190,9 +206,9 @@ async function reserveRequest(
         created_at
       )
       VALUES (
-        $1,
-        $2,
-        $3,
+        $1::uuid,
+        $2::text,
+        $3::integer,
         'RESERVED',
         clock_timestamp()
       )
@@ -207,6 +223,9 @@ async function reserveRequest(
   });
 }
 
+/**
+ * Record successful provider consumption.
+ */
 async function completeRequest(
   requestId,
   usage = {}
@@ -216,12 +235,12 @@ async function completeRequest(
 
     SET
       status = 'SUCCESS',
-      input_tokens = $2,
-      output_tokens = $3,
-      total_tokens = $4,
+      input_tokens = $2::integer,
+      output_tokens = $3::integer,
+      total_tokens = $4::integer,
       completed_at = NOW()
 
-    WHERE id = $1
+    WHERE id = $1::uuid
       AND status = 'RESERVED'
   `, [
     requestId,
@@ -231,6 +250,12 @@ async function completeRequest(
   ]);
 }
 
+/**
+ * Record failed provider attempts.
+ *
+ * Failed requests remain counted because
+ * the provider may have processed them.
+ */
 async function failRequest(
   requestId,
   errorCode
@@ -240,10 +265,10 @@ async function failRequest(
 
     SET
       status = 'FAILED',
-      error_code = $2,
+      error_code = $2::text,
       completed_at = NOW()
 
-    WHERE id = $1
+    WHERE id = $1::uuid
       AND status = 'RESERVED'
   `, [
     requestId,
