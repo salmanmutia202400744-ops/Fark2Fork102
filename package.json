@@ -8,7 +8,7 @@
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "test": "node --test tests",
-    "test:unit": "node --test tests/smartAssistant.test.js tests/aiQuota.test.js tests/budget.test.js tests/budgetRouting.test.js tests/mealPlan.test.js tests/inventoryService.test.js",
+    "test:unit": "node --test tests/smartAssistant.test.js tests/aiQuota.test.js tests/budget.test.js tests/budgetRouting.test.js tests/mealPlan.test.js tests/inventoryService.test.js tests/paymentVerification.test.js",
     "test:integration": "node --test tests/catalog.test.js",
     "test:db": "node src/utils/testDatabase.js",
     "test:gemini": "node test-gemini.js",
