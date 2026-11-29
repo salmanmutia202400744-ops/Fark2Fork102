@@ -6,7 +6,10 @@ const rateLimit = require("express-rate-limit");
 
 const env = require("./config/environment");
 
-// Import routes
+// ============================================
+// IMPORT ROUTES
+// ============================================
+
 const healthRoutes = require("./routes/healthRoutes");
 const authRoutes = require("./routes/authRoutes");
 const categoryRoutes = require("./routes/categoryRoutes");
@@ -20,25 +23,49 @@ const orderRoutes = require("./routes/orderRoutes");
 const sellerOrderRoutes = require("./routes/sellerOrderRoutes");
 const aiRoutes = require("./routes/aiRoutes");
 
-// Error handlers
+// Maya payment browser return pages
+const paymentReturnRoutes = require(
+  "./routes/paymentReturnRoutes"
+);
+
+// ============================================
+// ERROR HANDLERS
+// ============================================
+
 const {
   requestId,
   notFound,
   errorHandler
 } = require("./middleware/errorHandler");
 
+// ============================================
+// EXPRESS APPLICATION
+// ============================================
+
 const app = express();
 
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
+
+// ============================================
+// ALLOWED FRONTEND ORIGINS
+// ============================================
 
 const allowedOrigins = env.ALLOWED_ORIGINS
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
 
+// ============================================
+// GLOBAL SECURITY MIDDLEWARE
+// ============================================
+
 app.use(requestId);
 app.use(helmet());
+
+// ============================================
+// CORS CONFIGURATION
+// ============================================
 
 app.use(
   cors({
@@ -47,7 +74,10 @@ app.use(
         return callback(null, true);
       }
 
-      const error = new Error("CORS origin not allowed");
+      const error = new Error(
+        "CORS origin not allowed"
+      );
+
       error.status = 403;
       error.code = "CORS_FORBIDDEN";
 
@@ -56,7 +86,10 @@ app.use(
   })
 );
 
-// General API rate limit
+// ============================================
+// GENERAL API RATE LIMIT
+// ============================================
+
 app.use(
   rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -66,15 +99,63 @@ app.use(
   })
 );
 
-// Register raw-body Maya webhook routes here
-// when implementing verified webhook handling.
+// ============================================
+// MAYA PAYMENT RETURN PAGES
+// ============================================
 
-app.use(express.json({ limit: "1mb" }));
+// These pages display browser feedback only.
+// They must never confirm a payment or modify stock.
+// Payment verification remains server-side.
 
-// Root endpoint
+// The earlier paymentReturnRoutes.js uses inline CSS.
+// Allow inline styles only for these return pages.
+
+app.use(
+  "/payment",
+
+  helmet.contentSecurityPolicy({
+    directives: {
+      defaultSrc: ["'none'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      scriptSrc: ["'none'"],
+      imgSrc: ["'self'", "data:"],
+      fontSrc: ["'self'"],
+      connectSrc: ["'none'"],
+      objectSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+      baseUri: ["'none'"],
+      formAction: ["'none'"]
+    }
+  }),
+
+  paymentReturnRoutes
+);
+
+// ============================================
+// FUTURE MAYA WEBHOOK ROUTES
+// ============================================
+
+// Register any required raw-body webhook middleware
+// before the express.json middleware.
+
+// ============================================
+// REQUEST BODY PARSER
+// ============================================
+
+app.use(
+  express.json({
+    limit: "1mb"
+  })
+);
+
+// ============================================
+// ROOT ENDPOINT
+// ============================================
+
 app.get("/", (req, res) => {
   res.json({
     success: true,
+
     data: {
       name: "Farm2Fork Backend",
       version: "1.0.0",
@@ -83,42 +164,120 @@ app.get("/", (req, res) => {
   });
 });
 
-// Health
-app.use("/api/v1/health", healthRoutes);
+// ============================================
+// HEALTH
+// ============================================
 
-// Authentication
-app.use("/api/v1/auth", authRoutes);
+app.use(
+  "/api/v1/health",
+  healthRoutes
+);
 
-// Categories and products
-app.use("/api/v1/categories", categoryRoutes);
-app.use("/api/v1/products", productRoutes);
+// ============================================
+// AUTHENTICATION
+// ============================================
 
-// Shopping cart
-app.use("/api/v1/cart", cartRoutes);
+app.use(
+  "/api/v1/auth",
+  authRoutes
+);
 
-// Seller management
-app.use("/api/v1/seller", sellerRoutes);
+// ============================================
+// MARKETPLACE CATALOG
+// ============================================
 
-// New seller order management
-app.use("/api/v1/seller/orders", sellerOrderRoutes);
+app.use(
+  "/api/v1/categories",
+  categoryRoutes
+);
 
-// Customer checkout
-app.use("/api/v1/checkout", checkoutRoutes);
+app.use(
+  "/api/v1/products",
+  productRoutes
+);
 
-// Maya payments
-app.use("/api/v1/payments", mayaPaymentRoutes);
+// ============================================
+// CUSTOMER SHOPPING CART
+// ============================================
 
-// Customer order management
-app.use("/api/v1/orders", orderRoutes);
+app.use(
+  "/api/v1/cart",
+  cartRoutes
+);
 
-// Customer delivery addresses
-app.use("/api/v1/addresses", addressRoutes);
+// ============================================
+// SELLER MANAGEMENT
+// ============================================
 
-// Farm2Fork AI assistant
-app.use("/api/v1/ai", aiRoutes);
+app.use(
+  "/api/v1/seller",
+  sellerRoutes
+);
 
-// Error handlers must always be last
+// ============================================
+// SELLER ORDER MANAGEMENT
+// ============================================
+
+app.use(
+  "/api/v1/seller/orders",
+  sellerOrderRoutes
+);
+
+// ============================================
+// CUSTOMER CHECKOUT
+// ============================================
+
+app.use(
+  "/api/v1/checkout",
+  checkoutRoutes
+);
+
+// ============================================
+// MAYA PAYMENT API
+// ============================================
+
+app.use(
+  "/api/v1/payments",
+  mayaPaymentRoutes
+);
+
+// ============================================
+// CUSTOMER ORDER MANAGEMENT
+// ============================================
+
+app.use(
+  "/api/v1/orders",
+  orderRoutes
+);
+
+// ============================================
+// CUSTOMER DELIVERY ADDRESSES
+// ============================================
+
+app.use(
+  "/api/v1/addresses",
+  addressRoutes
+);
+
+// ============================================
+// FARM2FORK AI ASSISTANT
+// ============================================
+
+app.use(
+  "/api/v1/ai",
+  aiRoutes
+);
+
+// ============================================
+// GLOBAL ERROR HANDLERS
+// MUST ALWAYS BE LAST
+// ============================================
+
 app.use(notFound);
 app.use(errorHandler);
+
+// ============================================
+// EXPORT APPLICATION
+// ============================================
 
 module.exports = app;
