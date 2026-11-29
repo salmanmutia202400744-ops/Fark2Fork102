@@ -252,10 +252,11 @@ recent_messages: history.slice(-6).map((item) => ({
     customer_or_seller_message: message
   });
 
-  const result = await generateAI(
-    commonInstructions + roleInstructions,
-    contents
-  );
+  const { data, usage } = await generateAI(
+  commonInstructions + roleInstructions,
+  contents,
+  user.id
+);
 
   const parsed = responseSchema.safeParse(result.data);
 
