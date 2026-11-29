@@ -7,21 +7,28 @@ const assert = require(
 
 const {
   validateRequest,
+
   validateGeneratedPlan,
+
+  deriveShoppingList,
+
   generateMealPlan
+
 } = require(
   "../src/services/mealPlanService"
 );
 
 // ============================================
-// MOCK MARKETPLACE DATA
+// TEST PRODUCTS
 // ============================================
 
 const products = [
   {
-    id: "00000000-0000-4000-8000-000000000001",
+    id:
+      "00000000-0000-4000-8000-000000000001",
 
-    name: "Fresh Eggplant",
+    name:
+      "Fresh Eggplant (Talong)",
 
     price: 70,
 
@@ -35,9 +42,11 @@ const products = [
   },
 
   {
-    id: "00000000-0000-4000-8000-000000000002",
+    id:
+      "00000000-0000-4000-8000-000000000002",
 
-    name: "Fresh Red Tomatoes",
+    name:
+      "Fresh Red Tomatoes",
 
     price: 79.98,
 
@@ -48,10 +57,52 @@ const products = [
     minimum_order_quantity: 1,
 
     status: "ACTIVE"
+  },
+
+  {
+    id:
+      "00000000-0000-4000-8000-000000000003",
+
+    name:
+      "Fresh Ampalaya",
+
+    price: 90,
+
+    unit: "kg",
+
+    stock_quantity: 20,
+
+    minimum_order_quantity: 1,
+
+    status: "ACTIVE"
+  },
+
+  {
+    id:
+      "00000000-0000-4000-8000-000000000004",
+
+    name:
+      "Fresh Pechay",
+
+    price: 45,
+
+    unit: "Bundle",
+
+    stock_quantity: 14,
+
+    minimum_order_quantity: 1,
+
+    status: "ACTIVE"
   }
 ];
 
-function makeRequest(overrides = {}) {
+// ============================================
+// TEST HELPERS
+// ============================================
+
+function makeRequest(
+  overrides = {}
+) {
   return validateRequest({
     days: 1,
 
@@ -61,7 +112,8 @@ function makeRequest(overrides = {}) {
 
     meals: ["LUNCH"],
 
-    preferences: "Filipino vegetable meals",
+    preferences:
+      "Affordable Filipino vegetables",
 
     allergies: [],
 
@@ -69,55 +121,75 @@ function makeRequest(overrides = {}) {
   });
 }
 
+function ingredient(
+  product,
+  quantity
+) {
+  return {
+    source: "MARKETPLACE",
+
+    product_id:
+      product.id,
+
+    quantity,
+
+    unit:
+      product.unit
+  };
+}
+
+function makeMeal(
+  type = "LUNCH",
+  ingredients = [
+    ingredient(
+      products[0],
+      1
+    ),
+
+    ingredient(
+      products[1],
+      0.5
+    )
+  ]
+) {
+  return {
+    type,
+
+    name:
+      "Filipino Vegetable Meal",
+
+    ingredients: [
+      ...ingredients,
+
+      {
+        source: "EXTERNAL",
+
+        name: "Garlic",
+
+        amount: "2 cloves"
+      }
+    ],
+
+    preparation:
+      "Wash the vegetables and cook until tender with garlic.",
+
+    cooking_minutes: 20
+  };
+}
+
 function makePlan() {
   return {
-    title: "Filipino Vegetable Meal Plan",
+    title:
+      "Affordable Filipino Meal Plan",
 
     days: [
       {
         day: 1,
 
         meals: [
-          {
-            type: "LUNCH",
-
-            name: "Ensaladang Talong",
-
-            ingredients: [
-              "Eggplant",
-              "Tomatoes"
-            ],
-
-            preparation:
-              "Grill the eggplant until tender and combine with washed chopped tomatoes.",
-
-            cooking_minutes: 20
-          }
+          makeMeal()
         ]
       }
-    ],
-
-    shopping_list: [
-      {
-        product_id: products[0].id,
-
-        quantity: 1
-      },
-
-      {
-        product_id: products[1].id,
-
-        quantity: 1
-      }
-    ],
-
-    missing_ingredients: [
-      "Salt",
-      "Vinegar"
-    ],
-
-    notes: [
-      "Delivery fees are excluded."
     ]
   };
 }
@@ -128,35 +200,44 @@ function hasCode(code) {
 }
 
 // ============================================
-// REQUEST VALIDATION TESTS
+// REQUEST VALIDATION
 // ============================================
 
 test(
   "Accepts valid meal planning request",
   () => {
-    const request = makeRequest();
+    const result =
+      makeRequest();
 
-    assert.equal(request.days, 1);
+    assert.equal(
+      result.days,
+      1
+    );
 
-    assert.equal(request.servings, 4);
-
-    assert.equal(request.budget, 300);
+    assert.equal(
+      result.budget,
+      300
+    );
   }
 );
 
 test(
-  "Accepts seven-day meal planning request",
+  "Accepts a seven-day request",
   () => {
-    const request = makeRequest({
-      days: 7
-    });
+    const result =
+      makeRequest({
+        days: 7
+      });
 
-    assert.equal(request.days, 7);
+    assert.equal(
+      result.days,
+      7
+    );
   }
 );
 
 test(
-  "Rejects more than seven days",
+  "Rejects requests exceeding seven days",
   () => {
     assert.throws(
       () => makeRequest({
@@ -201,7 +282,7 @@ test(
 );
 
 test(
-  "Rejects budget with excessive decimal places",
+  "Rejects excessive budget decimals",
   () => {
     assert.throws(
       () => makeRequest({
@@ -234,16 +315,18 @@ test(
 );
 
 // ============================================
-// GENERATED PLAN VALIDATION TESTS
+// PRICE AND BUDGET VALIDATION
 // ============================================
 
 test(
-  "Valid meal plan uses actual database prices",
+  "Calculates marketplace totals from actual prices",
   () => {
     const result =
       validateGeneratedPlan(
         makePlan(),
+
         makeRequest(),
+
         products
       );
 
@@ -258,19 +341,19 @@ test(
     );
 
     assert.equal(
-      result.budget.within_budget,
-      true
+      result.validation_version,
+      2
     );
 
     assert.equal(
-      result.shopping_list.length,
-      2
+      result.ingredient_consistency_verified,
+      true
     );
   }
 );
 
 test(
-  "Rejects an over-budget meal plan",
+  "Rejects required ingredients exceeding budget",
   () => {
     assert.throws(
       () => validateGeneratedPlan(
@@ -290,8 +373,12 @@ test(
   }
 );
 
+// ============================================
+// SCHEDULE COMPLETENESS
+// ============================================
+
 test(
-  "Rejects a generated plan with missing days",
+  "Rejects incomplete day schedules",
   () => {
     assert.throws(
       () => validateGeneratedPlan(
@@ -312,12 +399,15 @@ test(
 );
 
 test(
-  "Rejects duplicate day numbers",
+  "Rejects duplicate days",
   () => {
-    const plan = makePlan();
+    const plan =
+      makePlan();
 
     plan.days.push(
-      structuredClone(plan.days[0])
+      structuredClone(
+        plan.days[0]
+      )
     );
 
     assert.throws(
@@ -339,7 +429,7 @@ test(
 );
 
 test(
-  "Rejects a plan with missing requested meals",
+  "Rejects missing meal types",
   () => {
     assert.throws(
       () => validateGeneratedPlan(
@@ -362,13 +452,21 @@ test(
   }
 );
 
-test(
-  "Rejects unavailable marketplace product IDs",
-  () => {
-    const plan = makePlan();
+// ============================================
+// PRODUCT VALIDATION
+// ============================================
 
-    plan.shopping_list[0].product_id =
-      "00000000-0000-4000-8000-000000000099";
+test(
+  "Rejects unknown marketplace product IDs",
+  () => {
+    const plan =
+      makePlan();
+
+    plan.days[0]
+      .meals[0]
+      .ingredients[0]
+      .product_id =
+        "00000000-0000-4000-8000-000000000099";
 
     assert.throws(
       () => validateGeneratedPlan(
@@ -387,11 +485,42 @@ test(
 );
 
 test(
-  "Rejects insufficient product stock",
+  "Rejects incorrect ingredient selling units",
   () => {
-    const plan = makePlan();
+    const plan =
+      makePlan();
 
-    plan.shopping_list[0].quantity = 100;
+    plan.days[0]
+      .meals[0]
+      .ingredients[0]
+      .unit = "pieces";
+
+    assert.throws(
+      () => validateGeneratedPlan(
+        plan,
+
+        makeRequest(),
+
+        products
+      ),
+
+      hasCode(
+        "INVALID_INGREDIENT_UNIT"
+      )
+    );
+  }
+);
+
+test(
+  "Rejects insufficient marketplace stock",
+  () => {
+    const plan =
+      makePlan();
+
+    plan.days[0]
+      .meals[0]
+      .ingredients[0]
+      .quantity = 100;
 
     assert.throws(
       () => validateGeneratedPlan(
@@ -412,13 +541,19 @@ test(
 );
 
 test(
-  "Rejects duplicate shopping-list products",
+  "Rejects duplicate ingredients within one meal",
   () => {
-    const plan = makePlan();
+    const plan =
+      makePlan();
 
-    plan.shopping_list.push({
-      ...plan.shopping_list[0]
-    });
+    plan.days[0]
+      .meals[0]
+      .ingredients.push(
+        ingredient(
+          products[0],
+          1
+        )
+      );
 
     assert.throws(
       () => validateGeneratedPlan(
@@ -430,18 +565,29 @@ test(
       ),
 
       hasCode(
-        "INVALID_MEAL_PLAN_PRODUCTS"
+        "DUPLICATE_MEAL_INGREDIENT"
       )
     );
   }
 );
 
 test(
-  "Rejects an empty marketplace shopping list",
+  "Rejects external-only shopping plans",
   () => {
-    const plan = makePlan();
+    const plan =
+      makePlan();
 
-    plan.shopping_list = [];
+    plan.days[0]
+      .meals[0]
+      .ingredients = [
+        {
+          source: "EXTERNAL",
+
+          name: "Garlic",
+
+          amount: "2 cloves"
+        }
+      ];
 
     assert.throws(
       () => validateGeneratedPlan(
@@ -460,21 +606,20 @@ test(
 );
 
 test(
-  "Preserves missing ingredient information",
+  "Preserves external ingredient information",
   () => {
     const result =
       validateGeneratedPlan(
         makePlan(),
+
         makeRequest(),
+
         products
       );
 
     assert.deepEqual(
       result.missing_ingredients,
-      [
-        "Salt",
-        "Vinegar"
-      ]
+      ["Garlic"]
     );
 
     assert.equal(
@@ -483,6 +628,475 @@ test(
     );
   }
 );
+
+test(
+  "Rejects known marketplace products marked external",
+  () => {
+    const plan =
+      makePlan();
+
+    plan.days[0]
+      .meals[0]
+      .ingredients.push({
+        source: "EXTERNAL",
+
+        name: "Ampalaya",
+
+        amount: "1 kg"
+      });
+
+    assert.throws(
+      () => validateGeneratedPlan(
+        plan,
+
+        makeRequest(),
+
+        products
+      ),
+
+      hasCode(
+        "MARKETPLACE_INGREDIENT_MISMATCH"
+      )
+    );
+  }
+);
+
+// ============================================
+// INGREDIENT CONSOLIDATION
+// ============================================
+
+test(
+  "Combines repeated ingredients across meals",
+  () => {
+    const plan = {
+      title:
+        "One Day Meal Plan",
+
+      days: [
+        {
+          day: 1,
+
+          meals: [
+            makeMeal(
+              "BREAKFAST",
+
+              [
+                ingredient(
+                  products[1],
+                  0.25
+                )
+              ]
+            ),
+
+            makeMeal(
+              "LUNCH",
+
+              [
+                ingredient(
+                  products[1],
+                  0.5
+                )
+              ]
+            ),
+
+            makeMeal(
+              "DINNER",
+
+              [
+                ingredient(
+                  products[1],
+                  0.25
+                )
+              ]
+            )
+          ]
+        }
+      ]
+    };
+
+    const result =
+      validateGeneratedPlan(
+        plan,
+
+        makeRequest({
+          meals: [
+            "BREAKFAST",
+            "LUNCH",
+            "DINNER"
+          ]
+        }),
+
+        products
+      );
+
+    assert.equal(
+      result.shopping_list.length,
+      1
+    );
+
+    assert.equal(
+      result.shopping_list[0]
+        .required_quantity,
+      1
+    );
+
+    assert.equal(
+      result.shopping_list[0]
+        .quantity,
+      1
+    );
+
+    assert.equal(
+      result.estimated_total,
+      79.98
+    );
+  }
+);
+
+test(
+  "Rounds consolidated quantities to whole purchasing units",
+  () => {
+    const days = [
+      {
+        day: 1,
+
+        meals: [
+          makeMeal(
+            "LUNCH",
+
+            [
+              ingredient(
+                products[1],
+                1.25
+              )
+            ]
+          )
+        ]
+      }
+    ];
+
+    const result =
+      deriveShoppingList(
+        days,
+        products
+      );
+
+    assert.equal(
+      result.recommendations[0]
+        .quantity,
+      2
+    );
+
+    assert.equal(
+      result.requirements[0]
+        .required_quantity,
+      1.25
+    );
+  }
+);
+
+test(
+  "Respects minimum purchasing quantity",
+  () => {
+    const catalog = [
+      {
+        ...products[0],
+
+        minimum_order_quantity: 3
+      }
+    ];
+
+    const days = [
+      {
+        day: 1,
+
+        meals: [
+          makeMeal(
+            "LUNCH",
+
+            [
+              ingredient(
+                catalog[0],
+                0.5
+              )
+            ]
+          )
+        ]
+      }
+    ];
+
+    const result =
+      deriveShoppingList(
+        days,
+        catalog
+      );
+
+    assert.equal(
+      result.recommendations[0]
+        .quantity,
+      3
+    );
+  }
+);
+
+test(
+  "Combines fractional quantities without floating point errors",
+  () => {
+    const days = [
+      {
+        day: 1,
+
+        meals: [
+          makeMeal(
+            "BREAKFAST",
+
+            [
+              ingredient(
+                products[1],
+                0.1
+              )
+            ]
+          ),
+
+          makeMeal(
+            "LUNCH",
+
+            [
+              ingredient(
+                products[1],
+                0.2
+              )
+            ]
+          ),
+
+          makeMeal(
+            "DINNER",
+
+            [
+              ingredient(
+                products[1],
+                0.7
+              )
+            ]
+          )
+        ]
+      }
+    ];
+
+    const result =
+      deriveShoppingList(
+        days,
+        products
+      );
+
+    assert.equal(
+      result.requirements[0]
+        .required_quantity,
+      1
+    );
+
+    assert.equal(
+      result.recommendations[0]
+        .quantity,
+      1
+    );
+  }
+);
+
+// ============================================
+// ORIGINAL BUG REGRESSION TEST
+// ============================================
+
+test(
+  "Original missing ampalaya scenario is rejected as over budget",
+  () => {
+    const plan = {
+      title:
+        "Regression Meal Plan",
+
+      days: [
+        {
+          day: 1,
+
+          meals: [
+            makeMeal(
+              "BREAKFAST",
+
+              [
+                ingredient(
+                  products[0],
+                  1
+                ),
+
+                ingredient(
+                  products[1],
+                  0.25
+                )
+              ]
+            ),
+
+            makeMeal(
+              "LUNCH",
+
+              [
+                ingredient(
+                  products[3],
+                  2
+                ),
+
+                ingredient(
+                  products[1],
+                  0.25
+                )
+              ]
+            ),
+
+            makeMeal(
+              "DINNER",
+
+              [
+                ingredient(
+                  products[2],
+                  1
+                ),
+
+                ingredient(
+                  products[1],
+                  0.5
+                )
+              ]
+            )
+          ]
+        }
+      ]
+    };
+
+    const request =
+      makeRequest({
+        budget: 300,
+
+        meals: [
+          "BREAKFAST",
+          "LUNCH",
+          "DINNER"
+        ]
+      });
+
+    assert.throws(
+      () => validateGeneratedPlan(
+        plan,
+
+        request,
+
+        products
+      ),
+
+      hasCode(
+        "MEAL_PLAN_OVER_BUDGET"
+      )
+    );
+
+    const accepted =
+      validateGeneratedPlan(
+        plan,
+
+        {
+          ...request,
+
+          budget: 350
+        },
+
+        products
+      );
+
+    assert.equal(
+      accepted.estimated_total,
+      329.98
+    );
+
+    assert.equal(
+      accepted.shopping_list.length,
+      4
+    );
+  }
+);
+
+test(
+  "Financial notes use backend-calculated totals",
+  () => {
+    const result =
+      validateGeneratedPlan(
+        makePlan(),
+
+        makeRequest(),
+
+        products
+      );
+
+    assert.ok(
+      result.notes.some(
+        note =>
+          note.includes(
+            "PHP 149.98"
+          )
+      )
+    );
+  }
+);
+
+test(
+  "Rejects model-generated independent shopping lists",
+  () => {
+    const plan =
+      makePlan();
+
+    plan.shopping_list = [];
+
+    assert.throws(
+      () => validateGeneratedPlan(
+        plan,
+
+        makeRequest(),
+
+        products
+      ),
+
+      hasCode(
+        "INVALID_MEAL_PLAN"
+      )
+    );
+  }
+);
+
+test(
+  "Rejects model-generated financial notes",
+  () => {
+    const plan =
+      makePlan();
+
+    plan.notes = [
+      "Total cost is PHP 1."
+    ];
+
+    assert.throws(
+      () => validateGeneratedPlan(
+        plan,
+
+        makeRequest(),
+
+        products
+      ),
+
+      hasCode(
+        "INVALID_MEAL_PLAN"
+      )
+    );
+  }
+);
+
+// ============================================
+// AUTHORIZATION
+// ============================================
 
 test(
   "Seller cannot generate customer meal plans",
