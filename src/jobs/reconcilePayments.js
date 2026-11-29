@@ -1,27 +1,15 @@
-
 const {
   reconcilePendingPayments
 } = require(
   "../services/paymentReconciliationService"
 );
 
-// ============================================
-// RECONCILIATION SETTINGS
-// ============================================
-
 const INTERVAL_MS = 60 * 1000;
-
 const BATCH_SIZE = 5;
 
 let timer = null;
-
 let running = false;
-
 let activeRun = null;
-
-// ============================================
-// EXECUTE RECONCILIATION
-// ============================================
 
 async function runPaymentReconciliation() {
   if (running) {
@@ -44,11 +32,16 @@ async function runPaymentReconciliation() {
           "Maya reconciliation completed:",
           {
             checked: result.checked,
-
             confirmed: result.confirmed,
 
             alreadyConfirmed:
               result.already_confirmed,
+
+            recovered:
+              result.recovered,
+
+            alreadyRecovered:
+              result.already_recovered,
 
             notConfirmed:
               result.not_confirmed,
@@ -56,7 +49,10 @@ async function runPaymentReconciliation() {
             requiresReview:
               result.requires_review,
 
-            errors: result.errors
+            errors:
+              result.errors,
+
+            aiUsed: false
           }
         );
       }
@@ -84,15 +80,11 @@ async function runPaymentReconciliation() {
   }
 }
 
-// ============================================
-// START BACKGROUND JOB
-// ============================================
-
 function startPaymentReconciliationJob() {
   if (timer) return;
 
   console.log(
-    "Maya payment reconciliation enabled: every 60 seconds"
+    "Maya payment reconciliation and recovery enabled: every 60 seconds"
   );
 
   timer = setInterval(
@@ -102,10 +94,6 @@ function startPaymentReconciliationJob() {
 
   runPaymentReconciliation();
 }
-
-// ============================================
-// STOP BACKGROUND JOB
-// ============================================
 
 async function stopPaymentReconciliationJob() {
   if (timer) {
@@ -120,8 +108,6 @@ async function stopPaymentReconciliationJob() {
 
 module.exports = {
   runPaymentReconciliation,
-
   startPaymentReconciliationJob,
-
   stopPaymentReconciliationJob
 };
