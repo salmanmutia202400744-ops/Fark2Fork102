@@ -6,6 +6,10 @@ const catalog = require("./catalogService");
 const { generateAI } = require("./geminiService");
 const ApiError = require("../utils/ApiError");
 
+const {
+  getSmartResponse
+} = require("./smartAssistantService");
+
 // Validate AI-generated recipes
 const recipeSchema = z.object({
   title: z.string().min(1).max(200),
@@ -93,8 +97,35 @@ async function chat(user, message, conversationId) {
     ? await catalog.listOwnProducts(user)
     : await repository.getMarketProducts();
 
+// Database-first response without Gemini
+const smartResponse = getSmartResponse(
+  user,
+  message,
+  products
+);
+
+if (smartResponse) {
+  console.log(
+    "Farm2Fork AI: Database response. No Gemini request."
+  );
+
+  return saveChatResponse(
+    conversation,
+    user,
+    message,
+    {
+      ...smartResponse,
+      source: "DATABASE",
+      ai_used: false
+    }
+  );
+}
+
+console.log(
+  "Farm2Fork AI: Gemini reasoning required."
+);
   // Send only necessary product information to Gemini
-  const productData = products.slice(0, 200).map((p) => ({
+  const productData = products.slice(0, 30).map((p) => ({
     id: p.id,
     name: p.name,
     price: Number(p.price),
@@ -213,10 +244,10 @@ async function chat(user, message, conversationId) {
   const contents = JSON.stringify({
     available_products: productData,
 
-    recent_messages: history.slice(-12).map((item) => ({
-      role: item.role,
-      content: item.content
-    })),
+recent_messages: history.slice(-6).map((item) => ({
+  role: item.role,
+  content: item.content.slice(0, 1500)
+})),
 
     customer_or_seller_message: message
   });
@@ -309,7 +340,10 @@ async function chat(user, message, conversationId) {
   }
 
   const response = {
-    reply: answer.reply,
+  source: "GEMINI",
+  ai_used: true,
+
+  reply: answer.reply,
     products: recommendedProducts,
     estimated_total: estimatedTotal,
 
@@ -345,6 +379,33 @@ async function chat(user, message, conversationId) {
   } catch (error) {
     console.error("AI usage logging failed:", error.code);
   }
+
+  return {
+    conversation_id: conversation.id,
+    message_id: savedMessage.id,
+    ...response
+  };
+}
+async function saveChatResponse(
+  conversation,
+  user,
+  message,
+  response
+) {
+  await repository.saveMessage(
+    conversation.id,
+    user.id,
+    "user",
+    message
+  );
+
+  const savedMessage = await repository.saveMessage(
+    conversation.id,
+    user.id,
+    "assistant",
+    response.reply,
+    response
+  );
 
   return {
     conversation_id: conversation.id,
