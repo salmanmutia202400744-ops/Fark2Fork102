@@ -1,9 +1,7 @@
 
 const { z } = require("zod");
 
-const aiService = require(
-  "../services/aiService"
-);
+const aiService = require("../services/aiService");
 
 const repository = require(
   "../repositories/aiRepository"
@@ -13,9 +11,7 @@ const inventory = require(
   "../services/inventoryService"
 );
 
-const ApiError = require(
-  "../utils/ApiError"
-);
+const ApiError = require("../utils/ApiError");
 
 // ============================================
 // VALIDATION SCHEMAS
@@ -38,12 +34,11 @@ const chatSchema = z.object({
     .min(0.01)
     .max(1000000)
     .refine(
-      (value) =>
+      value =>
         Math.abs(
           value * 100 -
           Math.round(value * 100)
         ) < 0.000001,
-
       {
         message:
           "Budget must have at most two decimal places."
@@ -60,7 +55,11 @@ const restockSchema = z.object({
     .positive()
     .max(10000),
 
-  confirmed: z.literal(true)
+  confirmed: z.literal(true),
+
+  idempotency_key: z.string()
+    .uuid()
+
 }).strict();
 
 // ============================================
@@ -68,9 +67,7 @@ const restockSchema = z.object({
 // ============================================
 
 function validateId(id) {
-  if (
-    !uuidSchema.safeParse(id).success
-  ) {
+  if (!uuidSchema.safeParse(id).success) {
     throw new ApiError(
       400,
       "INVALID_ID",
@@ -85,25 +82,17 @@ function validateId(id) {
 // SEND AI CHAT MESSAGE
 // ============================================
 
-async function chat(
-  req,
-  res,
-  next
-) {
+async function chat(req, res, next) {
   try {
-    const result =
-      chatSchema.safeParse(
-        req.body
-      );
+    const result = chatSchema.safeParse(
+      req.body
+    );
 
     if (!result.success) {
       throw new ApiError(
         422,
-
         "VALIDATION_ERROR",
-
         "Please provide a valid message and budget.",
-
         result.error.flatten()
       );
     }
@@ -114,20 +103,15 @@ async function chat(
     ) {
       throw new ApiError(
         403,
-
         "FORBIDDEN",
-
         "Shopping budgets are available to customers only."
       );
     }
 
     const data = await aiService.chat(
       req.user,
-
       result.data.message,
-
       result.data.conversation_id,
-
       result.data.budget
     );
 
@@ -145,11 +129,7 @@ async function chat(
 // GET CONVERSATIONS
 // ============================================
 
-async function conversations(
-  req,
-  res,
-  next
-) {
+async function conversations(req, res, next) {
   try {
     const data =
       await repository.getConversations(
@@ -170,11 +150,7 @@ async function conversations(
 // GET CONVERSATION MESSAGES
 // ============================================
 
-async function messages(
-  req,
-  res,
-  next
-) {
+async function messages(req, res, next) {
   try {
     const id = validateId(
       req.params.id
@@ -189,9 +165,7 @@ async function messages(
     if (!conversation) {
       throw new ApiError(
         404,
-
         "CHAT_NOT_FOUND",
-
         "Conversation not found."
       );
     }
@@ -225,16 +199,13 @@ async function removeConversation(
     const deleted =
       await repository.deleteConversation(
         validateId(req.params.id),
-
         req.user.id
       );
 
     if (!deleted) {
       throw new ApiError(
         404,
-
         "CHAT_NOT_FOUND",
-
         "Conversation not found."
       );
     }
@@ -242,8 +213,7 @@ async function removeConversation(
     return res.json({
       success: true,
 
-      message:
-        "Conversation deleted."
+      message: "Conversation deleted."
     });
 
   } catch (error) {
@@ -255,20 +225,12 @@ async function removeConversation(
 // SAVE RECIPE
 // ============================================
 
-async function saveRecipe(
-  req,
-  res,
-  next
-) {
+async function saveRecipe(req, res, next) {
   try {
-    if (
-      req.user.role !== "CUSTOMER"
-    ) {
+    if (req.user.role !== "CUSTOMER") {
       throw new ApiError(
         403,
-
         "FORBIDDEN",
-
         "Recipe saving is available to customers only."
       );
     }
@@ -281,11 +243,8 @@ async function saveRecipe(
     if (!result.success) {
       throw new ApiError(
         422,
-
         "INVALID_RECIPE",
-
         "Recipe information is incomplete.",
-
         result.error.flatten()
       );
     }
@@ -293,7 +252,6 @@ async function saveRecipe(
     const data =
       await repository.saveRecipe(
         req.user.id,
-
         result.data
       );
 
@@ -311,20 +269,12 @@ async function saveRecipe(
 // GET SAVED RECIPES
 // ============================================
 
-async function recipes(
-  req,
-  res,
-  next
-) {
+async function recipes(req, res, next) {
   try {
-    if (
-      req.user.role !== "CUSTOMER"
-    ) {
+    if (req.user.role !== "CUSTOMER") {
       throw new ApiError(
         403,
-
         "FORBIDDEN",
-
         "The recipe book is available to customers only."
       );
     }
@@ -348,20 +298,12 @@ async function recipes(
 // DELETE SAVED RECIPE
 // ============================================
 
-async function removeRecipe(
-  req,
-  res,
-  next
-) {
+async function removeRecipe(req, res, next) {
   try {
-    if (
-      req.user.role !== "CUSTOMER"
-    ) {
+    if (req.user.role !== "CUSTOMER") {
       throw new ApiError(
         403,
-
         "FORBIDDEN",
-
         "Recipe management is available to customers only."
       );
     }
@@ -369,16 +311,13 @@ async function removeRecipe(
     const deleted =
       await repository.deleteRecipe(
         validateId(req.params.id),
-
         req.user.id
       );
 
     if (!deleted) {
       throw new ApiError(
         404,
-
         "RECIPE_NOT_FOUND",
-
         "Recipe not found."
       );
     }
@@ -386,8 +325,7 @@ async function removeRecipe(
     return res.json({
       success: true,
 
-      message:
-        "Recipe deleted."
+      message: "Recipe deleted."
     });
 
   } catch (error) {
@@ -399,57 +337,54 @@ async function removeRecipe(
 // FARMER-CONFIRMED RESTOCK
 // ============================================
 
-async function restock(
-  req,
-  res,
-  next
-) {
+async function restock(req, res, next) {
   try {
-    if (
-      req.user.role !== "SELLER"
-    ) {
+    if (req.user.role !== "SELLER") {
       throw new ApiError(
         403,
-
         "FORBIDDEN",
-
         "Only sellers can confirm restocking."
       );
     }
 
-    const result =
-      restockSchema.safeParse(
-        req.body
-      );
+    const result = restockSchema.safeParse(
+      req.body
+    );
 
     if (!result.success) {
       throw new ApiError(
         422,
-
         "INVALID_RESTOCK_REQUEST",
-
-        "Provide a valid product, positive quantity and explicit confirmation.",
-
+        "Provide a valid product, positive quantity, confirmation and a unique request key.",
         result.error.flatten()
       );
     }
 
-    const data =
-      await inventory.adjustStock(
-        result.data.product_id,
+    const data = await inventory.adjustStock(
+      result.data.product_id,
 
-        req.user,
+      req.user,
 
-        {
-          change: result.data.quantity,
+      {
+        change: result.data.quantity,
 
-          reason:
-            "Farmer-confirmed AI-assisted restock"
-        }
-      );
+        reason:
+          "Farmer-confirmed AI-assisted restock",
 
-    return res.json({
+        idempotency_key:
+          result.data.idempotency_key
+      }
+    );
+
+    return res.status(
+      data.replayed ? 200 : 201
+    ).json({
       success: true,
+
+      message: data.replayed
+        ? "This stock receipt was already processed. Inventory was not changed again."
+        : "Stock received and inventory updated successfully.",
+
       data
     });
 
