@@ -258,7 +258,8 @@ test("checkout, coupon redemption and seller eligibility on disposable PostgreSQ
     const password = "isolated-admin-test-password";
     assert.equal(await createAdmin(email, password), email);
     await assert.rejects(createAdmin(email, "different-test-password"), /already registered/);
-    const adminLogin = await request.post("/api/v1/auth/login").send({ email, password }).expect(200);
+    const adminLogin = await request.post("/api/v1/auth/admin/login").send({ email, password })
+      .expect(200).expect("Cache-Control", "no-store");
     assert.equal(adminLogin.body.data.user.role, "ADMIN");
     const auth = "Bearer " + adminLogin.body.data.accessToken;
     const seller = await request.post("/api/v1/auth/register").send({
@@ -267,12 +268,22 @@ test("checkout, coupon redemption and seller eligibility on disposable PostgreSQ
       store: { name: "Pending Farm", location: "Fixture City" }
     }).expect(201);
     const sellerAuth = "Bearer " + seller.body.data.accessToken;
+    const sellerId = seller.body.data.user.id;
+    await pool.query("UPDATE public.users SET is_verified = true WHERE id = $1", [sellerId]);
+    const denied = await request.post("/api/v1/auth/admin/login")
+      .send({ email: "pending-farm@example.test", password: "temporary-fixture-password" }).expect(403);
+    assert.equal(denied.body.error.code, "ADMIN_ACCESS_REQUIRED");
+    assert.equal((await pool.query("SELECT COUNT(*)::int AS sessions FROM public.refresh_tokens WHERE user_id = $1", [sellerId]))
+      .rows[0].sessions, 1);
     const list = "/api/v1/admin/sellers";
     await request.get(list).expect(401);
     await request.get(list).set("Authorization", sellerAuth).expect(403);
     const pending = await request.get(list).set("Authorization", auth).expect(200).expect("Cache-Control", "no-store");
     const item = pending.body.data.find(profile => profile.email === "pending-farm@example.test");
     assert.equal(item.store_name, "Pending Farm");
+    const before = await request.get("/api/v1/seller/profile").set("Authorization", sellerAuth).expect(200);
+    assert.equal(before.body.data.verification_status, "PENDING");
+    await request.get(list + "?status=VERIFIED").set("Authorization", auth).expect(422);
     const approve = list + "/" + item.id + "/approve";
     await request.patch(approve).set("Authorization", sellerAuth).expect(403);
     await request.patch(list + "/bad-id/approve").set("Authorization", auth).expect(422);
@@ -282,6 +293,8 @@ test("checkout, coupon redemption and seller eligibility on disposable PostgreSQ
     assert.equal(profile.body.data.verification_status, "APPROVED");
     const remaining = await request.get(list).set("Authorization", auth).expect(200);
     assert(!remaining.body.data.some(profile => profile.id === item.id));
+    const approved = await request.get(list + "?status=APPROVED").set("Authorization", auth).expect(200);
+    assert(approved.body.data.some(profile => profile.id === item.id));
     await request.patch(approve).set("Authorization", auth).expect(409);
   });
 });

@@ -27,6 +27,13 @@ async function login(req, res, next) {
   }
 }
 
+async function adminLogin(req, res, next) {
+  try {
+    const data = await authService.login(req.body, "ADMIN");
+    res.set("Cache-Control", "no-store").json({ success: true, data });
+  } catch (error) { next(error); }
+}
+
 async function refresh(req, res, next) {
   try {
     const data = await authService.refresh(
@@ -70,6 +77,7 @@ function me(req, res) {
 module.exports = {
   register,
   login,
+  adminLogin,
   refresh,
   logout,
   me

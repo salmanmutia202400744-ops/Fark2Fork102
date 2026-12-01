@@ -1,11 +1,12 @@
 const express = require("express");
 const { z } = require("zod");
 const { requireAuth, requireRole } = require("../middleware/authMiddleware");
-const { listPendingSellers, approvePendingSeller } = require("../repositories/sellerProfileRepository");
+const { listSellersByStatus, approvePendingSeller } = require("../repositories/sellerProfileRepository");
 const ApiError = require("../utils/ApiError");
 
 const router = express.Router();
 const sellerId = z.string().uuid();
+const reviewStatus = z.enum(["PENDING", "APPROVED"]).default("PENDING");
 
 router.use((req, res, next) => {
   res.set("Cache-Control", "no-store");
@@ -15,7 +16,9 @@ router.use(requireAuth, requireRole("ADMIN"));
 
 router.get("/sellers", async (req, res, next) => {
   try {
-    res.json({ success: true, data: await listPendingSellers() });
+    const status = reviewStatus.safeParse(req.query.status);
+    if (!status.success) throw new ApiError(422, "INVALID_REVIEW_STATUS", "Choose pending or approved sellers.");
+    res.json({ success: true, data: await listSellersByStatus(status.data) });
   } catch (error) { next(error); }
 });
 

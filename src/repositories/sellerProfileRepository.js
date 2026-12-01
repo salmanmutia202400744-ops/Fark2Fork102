@@ -32,14 +32,15 @@ async function updateDelivery(userId, fee) {
   return rows[0];
 }
 
-async function listPendingSellers() {
+async function listSellersByStatus(status) {
   const { rows } = await query(
     `SELECT s.id, s.store_name, s.business_address AS store_location, s.description AS store_description,
-       s.created_at, u.first_name, u.last_name, u.email, u.phone
+       s.created_at, s.updated_at, u.first_name, u.last_name, u.email, u.phone
      FROM public.seller_profiles s
      JOIN public.users u ON u.id = s.user_id
-     WHERE s.verification_status = 'PENDING' AND u.role = 'SELLER' AND u.is_active
-     ORDER BY s.created_at, s.id LIMIT 100`
+     WHERE s.verification_status = $1 AND u.role = 'SELLER' AND u.is_active
+     ORDER BY s.created_at, s.id LIMIT 100`,
+    [status]
   );
   return rows;
 }
@@ -59,5 +60,5 @@ async function approvePendingSeller(id) {
 
 module.exports = {
   createSellerProfile, getSellerProfile, updateStore, updateDelivery,
-  listPendingSellers, approvePendingSeller
+  listSellersByStatus, approvePendingSeller
 };

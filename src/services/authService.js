@@ -84,7 +84,7 @@ async function register(data) {
 
 }
 
-async function login(data) {
+async function login(data, requiredRole) {
   const email = data.email.trim().toLowerCase();
 
   const user = await users.findByEmail(email);
@@ -104,15 +104,13 @@ async function login(data) {
     );
   }
 
-  if (!user.is_active) {
-    throw new ApiError(
-      403,
-      "ACCOUNT_DISABLED",
-      "This account is disabled."
-    );
-  }
-
   const safeUser = await users.findById(user.id);
+  if (!safeUser?.is_active) {
+    throw new ApiError(403, "ACCOUNT_DISABLED", "This account is disabled.");
+  }
+  if (requiredRole === "ADMIN" && safeUser.role !== "ADMIN") {
+    throw new ApiError(403, "ADMIN_ACCESS_REQUIRED", "Use an administrator account to sign in here.");
+  }
 
   return createSession(safeUser);
 }

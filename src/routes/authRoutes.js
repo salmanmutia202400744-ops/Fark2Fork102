@@ -75,6 +75,8 @@ router.post(
   controller.login
 );
 
+router.post("/admin/login", authLimiter, validate(loginSchema), controller.adminLogin);
+
 router.post(
   "/refresh",
   authLimiter,
