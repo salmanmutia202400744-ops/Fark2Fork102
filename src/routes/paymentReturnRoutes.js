@@ -1,4 +1,6 @@
 const express = require("express");
+const env = require("../config/environment");
+const { frontendReturnOrigin, returnUrl } = require("../utils/mayaReturn");
 
 const router = express.Router();
 
@@ -28,7 +30,20 @@ const results = {
   }
 };
 
-function renderPage(result) {
+function shopUrl(allowedOrigins) {
+  const trusted = [];
+  for (const value of allowedOrigins.split(",")) {
+    try {
+      const url = new URL(value.trim());
+      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+      if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) continue;
+      if (url.protocol === "https:" || (url.protocol === "http:" && loopback)) trusted.push(url.origin);
+    } catch { /* Skip invalid origins in the server configuration. */ }
+  }
+  return (trusted.find(origin => origin.startsWith("https://")) || trusted[0] || "http://localhost:5173") + "/products";
+}
+
+function renderPage(result, shop) {
   return `
 <!DOCTYPE html>
 <html lang="en">
@@ -112,6 +127,25 @@ function renderPage(result) {
       color: #849087;
       font-size: 12px;
     }
+
+    .shop-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      margin-top: 20px;
+      padding: 10px 20px;
+      background: #166534;
+      color: white;
+      border-radius: 10px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+
+    .shop-link:focus-visible {
+      outline: 3px solid #15803d;
+      outline-offset: 3px;
+    }
   </style>
 </head>
 
@@ -133,6 +167,8 @@ function renderPage(result) {
       transaction status has been confirmed.
     </div>
 
+    <a class="shop-link" href="${shop}">Continue shopping</a>
+
     <div class="footer">
       Farm2Fork &bull; Agricultural Marketplace
     </div>
@@ -142,8 +178,6 @@ function renderPage(result) {
 </html>
   `;
 }
-
-const { frontendReturnOrigin, returnUrl } = require("../utils/mayaReturn");
 
 router.get("/:result", (req, res, next) => {
   const result = Object.hasOwn(results, req.params.result)
@@ -172,7 +206,7 @@ router.get("/:result", (req, res, next) => {
   return res
     .status(200)
     .type("html")
-    .send(renderPage(result));
+    .send(renderPage(result, shopUrl(env.ALLOWED_ORIGINS)));
 });
 
 module.exports = router;

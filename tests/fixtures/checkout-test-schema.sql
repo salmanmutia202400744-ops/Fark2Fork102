@@ -13,7 +13,8 @@ CREATE TABLE public.refresh_tokens(id uuid PRIMARY KEY DEFAULT gen_random_uuid()
     token_hash text NOT NULL UNIQUE, expires_at timestamptz NOT NULL, revoked_at timestamptz);
 CREATE TABLE public.categories(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, description text, parent_id uuid);
 CREATE TABLE public.seller_profiles(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, store_name text,
-    description text, business_address text, verification_status text NOT NULL, updated_at timestamptz DEFAULT now());
+    description text, business_address text, verification_status text NOT NULL,
+    created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
 CREATE TABLE public.products(
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), seller_id uuid NOT NULL REFERENCES public.seller_profiles(id), category_id uuid,
     name text NOT NULL, description text, price numeric(16,2) NOT NULL, stock_quantity integer NOT NULL, unit text NOT NULL,

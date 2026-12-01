@@ -32,4 +32,32 @@ async function updateDelivery(userId, fee) {
   return rows[0];
 }
 
-module.exports = { createSellerProfile, getSellerProfile, updateStore, updateDelivery };
+async function listPendingSellers() {
+  const { rows } = await query(
+    `SELECT s.id, s.store_name, s.business_address AS store_location, s.description AS store_description,
+       s.created_at, u.first_name, u.last_name, u.email, u.phone
+     FROM public.seller_profiles s
+     JOIN public.users u ON u.id = s.user_id
+     WHERE s.verification_status = 'PENDING' AND u.role = 'SELLER' AND u.is_active
+     ORDER BY s.created_at, s.id LIMIT 100`
+  );
+  return rows;
+}
+
+async function approvePendingSeller(id) {
+  const { rows } = await query(
+    `UPDATE public.seller_profiles s
+     SET verification_status = 'APPROVED', updated_at = NOW()
+     FROM public.users u
+     WHERE s.id = $1 AND s.user_id = u.id AND u.role = 'SELLER' AND u.is_active
+       AND s.verification_status = 'PENDING'
+     RETURNING s.id, s.store_name, s.verification_status`,
+    [id]
+  );
+  return rows[0];
+}
+
+module.exports = {
+  createSellerProfile, getSellerProfile, updateStore, updateDelivery,
+  listPendingSellers, approvePendingSeller
+};

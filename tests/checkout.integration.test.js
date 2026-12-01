@@ -12,6 +12,8 @@ test("checkout, coupon redemption and seller eligibility on disposable PostgreSQ
   assert.match(target.pathname, /^\/farm2fork_test_[a-z0-9_]+$/);
   assert.equal(target.searchParams.get("sslmode"), "disable");
   process.env.DATABASE_URL = fixture;
+  process.env.NODE_ENV = "test";
+  process.env.ALLOWED_ORIGINS = "http://localhost:5173,https://shop.example.test";
   process.env.JWT_SECRET = "test-only-placeholder-access-secret-000000";
   process.env.JWT_REFRESH_SECRET = "test-only-placeholder-refresh-secret-00000";
 
@@ -239,9 +241,47 @@ test("checkout, coupon redemption and seller eligibility on disposable PostgreSQ
         .expect(303).expect("Location", "https://farm-fixture.example/payment/cancelled?order_id=" + id);
       await request.get("/payment/success").query({ order_id: "invalid" })
         .expect(303).expect("Location", "https://farm-fixture.example/payment/success");
+      delete process.env.MAYA_FRONTEND_RETURN_ORIGIN;
+      const fallback = await request.get("/payment/success")
+        .query({ return_to: "https://untrusted.example" }).expect(200).expect("Cache-Control", "no-store");
+      assert.match(fallback.text, /href="https:\/\/shop\.example\.test\/products">Continue shopping/);
+      assert.doesNotMatch(fallback.text, /untrusted\.example/);
     } finally {
       if (previousOrigin === undefined) delete process.env.MAYA_FRONTEND_RETURN_ORIGIN;
       else process.env.MAYA_FRONTEND_RETURN_ORIGIN = previousOrigin;
     }
+  });
+
+  await t.test("administrator can approve a pending seller and other accounts cannot", async () => {
+    const { createAdmin } = require("../src/scripts/createAdmin");
+    const email = "administrator@example.test";
+    const password = "isolated-admin-test-password";
+    assert.equal(await createAdmin(email, password), email);
+    await assert.rejects(createAdmin(email, "different-test-password"), /already registered/);
+    const adminLogin = await request.post("/api/v1/auth/login").send({ email, password }).expect(200);
+    assert.equal(adminLogin.body.data.user.role, "ADMIN");
+    const auth = "Bearer " + adminLogin.body.data.accessToken;
+    const seller = await request.post("/api/v1/auth/register").send({
+      first_name: "Pending", last_name: "Seller", email: "pending-farm@example.test",
+      password: "temporary-fixture-password", phone: "555-0199", account_type: "SELLER",
+      store: { name: "Pending Farm", location: "Fixture City" }
+    }).expect(201);
+    const sellerAuth = "Bearer " + seller.body.data.accessToken;
+    const list = "/api/v1/admin/sellers";
+    await request.get(list).expect(401);
+    await request.get(list).set("Authorization", sellerAuth).expect(403);
+    const pending = await request.get(list).set("Authorization", auth).expect(200).expect("Cache-Control", "no-store");
+    const item = pending.body.data.find(profile => profile.email === "pending-farm@example.test");
+    assert.equal(item.store_name, "Pending Farm");
+    const approve = list + "/" + item.id + "/approve";
+    await request.patch(approve).set("Authorization", sellerAuth).expect(403);
+    await request.patch(list + "/bad-id/approve").set("Authorization", auth).expect(422);
+    const updated = await request.patch(approve).set("Authorization", auth).expect(200);
+    assert.equal(updated.body.data.verification_status, "APPROVED");
+    const profile = await request.get("/api/v1/seller/profile").set("Authorization", sellerAuth).expect(200);
+    assert.equal(profile.body.data.verification_status, "APPROVED");
+    const remaining = await request.get(list).set("Authorization", auth).expect(200);
+    assert(!remaining.body.data.some(profile => profile.id === item.id));
+    await request.patch(approve).set("Authorization", auth).expect(409);
   });
 });

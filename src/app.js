@@ -20,6 +20,7 @@ const checkoutRoutes = require("./routes/checkoutRoutes");
 const couponRoutes = require("./routes/couponRoutes");
 const { router: sellerProfileRoutes } = require("./routes/sellerProfileRoutes");
 const sellerCouponRoutes = require("./routes/sellerCouponRoutes");
+const adminRoutes = require("./routes/adminRoutes");
 const mayaPaymentRoutes = require("./routes/mayaPaymentRoutes");
 const addressRoutes = require("./routes/addressRoutes");
 const orderRoutes = require("./routes/orderRoutes");
@@ -237,6 +238,7 @@ app.use(
 app.use("/api/v1/coupons", couponRoutes);
 app.use("/api/v1/seller", sellerCouponRoutes);
 app.use("/api/v1/seller", sellerProfileRoutes);
+app.use("/api/v1/admin", adminRoutes);
 
 // ============================================
 // MAYA PAYMENT API

@@ -61,3 +61,15 @@ npm run test:db
 ## Health
 
 - GET `/api/v1/health`
+
+## Seller approvals
+
+Create the first administrator from an interactive terminal in this backend folder. The command uses the configured `DATABASE_URL` and prompts for the password without echoing it.
+
+```cmd
+npm.cmd run admin:create -- administrator@example.com
+```
+
+Choose a private password of at least 12 characters for the deployed app. The command preserves an existing account if its email is already registered. After deploying the backend and rebuilding the frontend, open `/admin/login` on the frontend, sign in and approve the seller under **Seller approvals**.
+
+The approval routes use the existing users and seller profiles tables. The backend payment return page also offers **Continue shopping**. For the automatic return to the hosted frontend, configure `MAYA_FRONTEND_RETURN_ORIGIN`. The fallback page’s shopping link prefers an HTTPS frontend from `ALLOWED_ORIGINS`, then a permitted local origin.
