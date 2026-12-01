@@ -215,6 +215,7 @@ async function getSellerOrderStatus(
       order.seller_order_status,
 
     order_status: order.order_status,
+    fulfillment_eligible: order.fulfillment_eligible,
     created_at: order.created_at,
     updated_at: order.updated_at
   };

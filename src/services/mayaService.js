@@ -34,6 +34,7 @@ async function mayaRequest(path, method, body, key) {
       ...(body !== undefined
         ? { body: JSON.stringify(body) }
         : {}),
+      redirect: "error",
       signal: AbortSignal.timeout(15000)
       });
     } catch (err) {
@@ -95,8 +96,9 @@ async function mayaRequest(path, method, body, key) {
 }
 
 async function createMayaCheckout(order) {
-  const redirectBase =
-    process.env.MAYA_REDIRECT_BASE_URL;
+  const { frontendReturnOrigin, returnUrl } = require("../utils/mayaReturn");
+  const frontend = frontendReturnOrigin();
+  const redirectBase = (frontend || process.env.MAYA_REDIRECT_BASE_URL || "").replace(/\/+$/, "");
 
   if (!redirectBase) {
     throw new Error(
@@ -111,9 +113,9 @@ async function createMayaCheckout(order) {
     },
     requestReferenceNumber: order.id,
     redirectUrl: {
-      success: `${redirectBase}/payment/success`,
-      failure: `${redirectBase}/payment/failure`,
-      cancel: `${redirectBase}/payment/cancel`
+      success: returnUrl(redirectBase, "success", order.id),
+      failure: returnUrl(redirectBase, "failure", order.id),
+      cancel: returnUrl(redirectBase, frontend ? "cancelled" : "cancel", order.id)
     }
   };
 

@@ -11,6 +11,7 @@ async function findCustomerOrders(customerId, limit, offset) {
        o.subtotal,
        o.discount_amount,
        o.delivery_fee,
+       o.delivery_discount_amount,
        o.total_amount,
        o.status,
        o.created_at,
@@ -47,6 +48,7 @@ async function findCustomerOrder(orderId, customerId) {
        o.subtotal,
        o.discount_amount,
        o.delivery_fee,
+       o.delivery_discount_amount,
        o.total_amount,
        o.status,
        o.created_at,
@@ -98,10 +100,32 @@ async function findOrderReservations(orderId) {
   return result.rows;
 }
 
+async function findOrderSellers(orderId) {
+  const { rows } = await pool.query(
+    `SELECT so.id, so.seller_id, s.store_name, so.status, so.delivery_fee,
+       so.delivery_discount_amount, so.total_amount
+     FROM public.seller_orders so JOIN public.seller_profiles s ON s.id = so.seller_id
+     WHERE so.order_id = $1 ORDER BY so.id`,
+    [orderId]
+  );
+  return rows;
+}
+
+async function findOrderHistory(orderId) {
+  const { rows } = await pool.query(
+    `SELECT new_status AS status, created_at
+     FROM public.order_status_history WHERE order_id = $1 ORDER BY created_at`,
+    [orderId]
+  );
+  return rows;
+}
+
 module.exports = {
   findCustomerOrders,
   countCustomerOrders,
   findCustomerOrder,
   findOrderItems,
-  findOrderReservations
+  findOrderReservations,
+  findOrderSellers,
+  findOrderHistory
 };

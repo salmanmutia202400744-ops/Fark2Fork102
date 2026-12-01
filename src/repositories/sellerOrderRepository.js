@@ -1,6 +1,22 @@
 
 const { pool } = require("../config/database");
 
+const fulfillmentEligibility = `
+  o.status IN ('CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED')
+  AND so.status IN ('CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED')
+  AND EXISTS (
+    SELECT 1 FROM public.payments pay
+    WHERE pay.order_id = o.id AND pay.payment_method = 'MAYA'
+      AND pay.status = 'PAID' AND pay.amount = o.total_amount
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM public.payments pay
+    WHERE pay.order_id = o.id AND pay.status IN ('REFUNDED', 'CANCELLED')
+  )
+  AND EXISTS (SELECT 1 FROM public.inventory_reservations ir WHERE ir.order_id = o.id AND ir.status = 'CONFIRMED')
+  AND NOT EXISTS (SELECT 1 FROM public.inventory_reservations ir WHERE ir.order_id = o.id AND ir.status IS DISTINCT FROM 'CONFIRMED')
+`;
+
 // Get orders belonging to one seller
 async function findSellerOrders(sellerId, limit, offset) {
   const result = await pool.query(
@@ -10,12 +26,14 @@ async function findSellerOrders(sellerId, limit, offset) {
        so.seller_id,
        so.subtotal,
        so.delivery_fee,
+       so.delivery_discount_amount,
        so.total_amount,
        so.status AS seller_order_status,
        o.order_number,
        o.status AS order_status,
        o.created_at,
-       o.updated_at
+       o.updated_at,
+       (${fulfillmentEligibility}) AS fulfillment_eligible
      FROM seller_orders so
      JOIN orders o ON o.id = so.order_id
      WHERE so.seller_id = $1
@@ -48,12 +66,14 @@ async function findSellerOrder(sellerOrderId, sellerId) {
        so.seller_id,
        so.subtotal,
        so.delivery_fee,
+       so.delivery_discount_amount,
        so.total_amount,
        so.status AS seller_order_status,
        o.order_number,
        o.status AS order_status,
        o.created_at,
-       o.updated_at
+       o.updated_at,
+       (${fulfillmentEligibility}) AS fulfillment_eligible
      FROM seller_orders so
      JOIN orders o ON o.id = so.order_id
      WHERE so.id = $1

@@ -1,32 +1,25 @@
-
+const { z } = require("zod");
+const ApiError = require("../utils/ApiError");
 const { startMayaPayment } = require("../services/paymentService");
+const { getPaymentSession } = require("../services/paymentSessionService");
 
-async function createCheckout(req, res, next) {
-  try {
-    const { order_id } = req.body;
+const schema = z.object({ order_id: z.string().uuid() }).strict();
 
-    if (
-      typeof order_id !== "string" ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(order_id)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Valid order_id is required"
-      });
+function action(operation, successStatus) {
+  return async (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) throw new ApiError(400, "INVALID_ORDER_ID", "A valid order ID is required.");
+      const data = await operation(req.user.id, parsed.data.order_id.toLowerCase());
+      res.status(successStatus(data)).json({ success: true, data });
+    } catch (error) {
+      next(error);
     }
-
-    const payment = await startMayaPayment(
-      req.user.id,
-      order_id
-    );
-
-    return res.status(201).json({
-      success: true,
-      data: payment
-    });
-  } catch (error) {
-    next(error);
-  }
+  };
 }
 
-module.exports = { createCheckout };
+module.exports = {
+  createCheckout: action(startMayaPayment, data => data.resumed ? 200 : 201),
+  checkoutStatus: action(getPaymentSession, () => 200)
+};

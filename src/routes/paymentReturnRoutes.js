@@ -143,7 +143,9 @@ function renderPage(result) {
   `;
 }
 
-router.get("/:result", (req, res) => {
+const { frontendReturnOrigin, returnUrl } = require("../utils/mayaReturn");
+
+router.get("/:result", (req, res, next) => {
   const result = Object.hasOwn(results, req.params.result)
     ? results[req.params.result]
     : null;
@@ -159,6 +161,13 @@ router.get("/:result", (req, res) => {
   }
 
   res.set("Cache-Control", "no-store");
+  try {
+    const frontend = frontendReturnOrigin();
+    if (frontend) {
+      const target = req.params.result === "cancel" ? "cancelled" : req.params.result;
+      return res.redirect(303, returnUrl(frontend, target, req.query.order_id));
+    }
+  } catch (error) { return next(error); }
 
   return res
     .status(200)

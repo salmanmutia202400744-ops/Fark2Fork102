@@ -49,11 +49,11 @@ async function getSalesSummary(sellerId, days) {
        COUNT(*)::integer AS total_orders,
 
        COALESCE(
-         SUM(so.subtotal), 0
+         SUM(so.total_amount - so.delivery_fee + so.delivery_discount_amount), 0
        ) AS product_revenue,
 
        COALESCE(
-         SUM(so.delivery_fee), 0
+         SUM(so.delivery_fee - so.delivery_discount_amount), 0
        ) AS delivery_fees,
 
        COALESCE(
@@ -88,7 +88,7 @@ async function getTopProducts(sellerId, days) {
 
        SUM(oi.quantity) AS quantity_sold,
 
-       SUM(oi.subtotal) AS revenue
+       SUM(oi.subtotal - oi.discount_amount) AS revenue
 
      FROM public.order_items oi
 
@@ -128,7 +128,7 @@ async function getDailySales(sellerId, days) {
 
        COUNT(*)::integer AS orders,
 
-       SUM(so.subtotal) AS revenue
+       SUM(so.total_amount - so.delivery_fee + so.delivery_discount_amount) AS revenue
 
      FROM public.seller_orders so
 

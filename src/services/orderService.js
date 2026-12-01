@@ -36,15 +36,19 @@ async function getOrderDetails(orderId, customerId) {
     );
   }
 
-  const [items, reservations] = await Promise.all([
+  const [items, reservations, sellers, history] = await Promise.all([
     repository.findOrderItems(orderId),
-    repository.findOrderReservations(orderId)
+    repository.findOrderReservations(orderId),
+    repository.findOrderSellers(orderId),
+    repository.findOrderHistory(orderId)
   ]);
 
   return {
     ...order,
     items,
-    reservations
+    reservations,
+    sellers,
+    history
   };
 }
 

@@ -4,7 +4,7 @@ const { query } = require("../config/database");
 const publicFields = `
   id, first_name, last_name, email,
   phone, role, is_active, is_verified,
-  created_at
+  created_at, to_jsonb(users)->>'avatar_url' AS avatar_url
 `;
 
 async function findByEmail(email) {
@@ -40,15 +40,25 @@ async function createUser(client, data) {
       data.email,
       data.password_hash,
       data.phone || null,
-      "CUSTOMER"
+      data.account_type === "SELLER" ? "SELLER" : "CUSTOMER"
     ]
   );
 
   return result.rows[0];
 }
 
+async function updateProfile(id, data) {
+  const result = await query(
+    `UPDATE public.users SET first_name = $2, last_name = $3, phone = $4, avatar_url = $5, updated_at = NOW()
+     WHERE id = $1 RETURNING ${publicFields}`,
+    [id, data.first_name, data.last_name, data.phone || null, data.avatar_url || null]
+  );
+  return result.rows[0];
+}
+
 module.exports = {
   findByEmail,
   findById,
-  createUser
+  createUser,
+  updateProfile
 };

@@ -12,7 +12,8 @@ const {
 } = require("../middleware/authMiddleware");
 
 const {
-  createCheckout
+  createCheckout,
+  checkoutStatus
 
 } = require("../controllers/mayaPaymentController");
 
@@ -64,12 +65,22 @@ router.post(
 
   requireRole("CUSTOMER"),
 
+  verificationLimiter,
+
   createCheckout
 );
 
 // ============================================
 // VERIFY EXISTING MAYA PAYMENT
 // ============================================
+
+router.post(
+  "/maya/status",
+  requireAuth,
+  requireRole("CUSTOMER"),
+  verificationLimiter,
+  checkoutStatus
+);
 
 router.post(
   "/maya/verify",

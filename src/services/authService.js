@@ -5,6 +5,7 @@ const jwt = require("jsonwebtoken");
 const env = require("../config/environment");
 const db = require("../config/database");
 const users = require("../repositories/userRepository");
+const { createSellerProfile } = require("../repositories/sellerProfileRepository");
 const ApiError = require("../utils/ApiError");
 
 const {
@@ -13,13 +14,13 @@ const {
   hashToken
 } = require("../utils/tokens");
 
-async function createSession(user) {
+async function createSession(user, connection = db) {
   const accessToken = createAccessToken(user);
   const refreshToken = createRefreshToken(user);
 
   const payload = jwt.decode(refreshToken);
 
-  await db.query(
+  await connection.query(
     `INSERT INTO public.refresh_tokens
       (user_id, token_hash, expires_at)
      VALUES ($1, $2, $3)`,
@@ -56,18 +57,21 @@ async function register(data) {
     12
   );
 
-  let user;
-
   try {
-    user = await db.withTransaction((client) =>
-      users.createUser(client, {
+    return await db.withTransaction(async client => {
+      const user = await users.createUser(client, {
         ...data,
         email,
         password_hash: passwordHash
-      })
-    );
+      });
+      if (data.account_type === "SELLER") await createSellerProfile(client, user.id, data.store);
+      return createSession(user, client);
+    });
   } catch (error) {
     if (error.code === "23505") {
+      if (!/email/i.test(error.constraint || "")) {
+        throw new ApiError(409, "REGISTRATION_CONFLICT", "An account or store with these details already exists.");
+      }
       throw new ApiError(
         409,
         "EMAIL_ALREADY_EXISTS",
@@ -78,7 +82,6 @@ async function register(data) {
     throw error;
   }
 
-  return createSession(user);
 }
 
 async function login(data) {

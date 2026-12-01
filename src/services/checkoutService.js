@@ -1,9 +1,10 @@
 
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 
 const database = require("../config/database");
 
 const ApiError = require("../utils/ApiError");
+const coupons = require("./couponService");
 
 // ============================================
 // CONSTANTS
@@ -475,10 +476,229 @@ async function reserveProduct(
 // CREATE CHECKOUT ORDER
 // ============================================
 
+async function loadCheckoutCart(client, userId, addressId) {
+  // Validate address ownership.
+
+  const address =
+    await client.query(
+      `SELECT id
+
+       FROM public.addresses
+
+       WHERE id = $1
+
+         AND user_id = $2
+
+       FOR SHARE`,
+
+      [
+        addressId,
+        userId
+      ]
+    );
+
+  if (!address.rowCount) {
+    fail(
+      404,
+      "ADDRESS_NOT_FOUND",
+      "Delivery address not found."
+    );
+  }
+
+  // Lock customer cart.
+
+  const cartResult =
+    await client.query(
+      `SELECT id
+
+       FROM public.carts
+
+       WHERE user_id = $1
+
+       FOR UPDATE`,
+
+      [userId]
+    );
+
+  if (!cartResult.rowCount) {
+    fail(
+      400,
+      "EMPTY_CART",
+      "Cart is empty."
+    );
+  }
+
+  if (cartResult.rowCount !== 1) {
+    fail(
+      409,
+      "CART_REVIEW_REQUIRED",
+      "Multiple shopping carts require review."
+    );
+  }
+
+  const cartId =
+    cartResult.rows[0].id;
+
+  // Lock cart contents.
+
+  const cartItems =
+    await client.query(
+      `SELECT
+          product_id,
+          quantity
+
+       FROM public.cart_items
+
+       WHERE cart_id = $1
+
+       ORDER BY product_id, id
+
+       FOR UPDATE`,
+
+      [cartId]
+    );
+
+  if (!cartItems.rowCount) {
+    fail(
+      400,
+      "EMPTY_CART",
+      "Cart is empty."
+    );
+  }
+
+  const consolidated =
+    consolidateCartItems(
+      cartItems.rows
+    );
+
+  const productIds =
+    consolidated.map(
+      item => item.product_id
+    );
+
+  // Lock product records in
+  // deterministic UUID order.
+
+  const productsResult =
+    await client.query(
+      `SELECT
+          p.id,
+          p.name,
+          p.unit,
+          p.price,
+          p.stock_quantity,
+          p.status,
+          p.seller_id,
+          p.minimum_order_quantity,
+          p.expiry_date,
+          s.store_name AS seller_name,
+          s.delivery_fee AS seller_delivery_fee,
+          (SELECT pi.image_url FROM public.product_images pi WHERE pi.product_id = p.id
+           ORDER BY pi.is_primary DESC NULLS LAST, pi.created_at, pi.id LIMIT 1) AS image_url,
+
+          s.verification_status
+            AS seller_verification_status,
+
+          (
+            p.expiry_date IS NOT NULL
+
+            AND p.expiry_date::date <
+              (
+                NOW() AT TIME ZONE
+                'Asia/Manila'
+              )::date
+          ) AS is_expired
+
+       FROM public.products p
+
+       JOIN public.seller_profiles s
+         ON s.id = p.seller_id
+
+       WHERE p.id = ANY($1::uuid[])
+
+       ORDER BY p.id
+
+       FOR UPDATE OF p
+
+       FOR SHARE OF s`,
+
+      [productIds]
+    );
+
+  const {
+    lines,
+    subtotalCents
+  } = buildOrderLines(
+    consolidated,
+
+    productsResult.rows
+  );
+  return { cartId, lines, subtotalCents };
+}
+
+async function priceCart(client, userId, addressId, couponCode, { lines, subtotalCents }) {
+  const sellers = new Map();
+  for (const line of lines) {
+    const { seller_id: sellerId, seller_name: name, seller_delivery_fee: fee } = line.product;
+    if (!sellers.has(sellerId)) {
+      sellers.set(sellerId, { sellerId, name, lines: [], subtotalCents: 0, deliveryCents: toCentavos(fee ?? 0) });
+    }
+    const seller = sellers.get(sellerId);
+    seller.lines.push(line);
+    seller.subtotalCents += line.lineCents;
+  }
+  const groups = [...sellers.values()].sort((a, b) => a.sellerId.localeCompare(b.sellerId));
+  const deliveryCents = groups.reduce((sum, group) => sum + group.deliveryCents, 0);
+  if (!Number.isSafeInteger(subtotalCents + deliveryCents)) fail(422, "ORDER_AMOUNT_TOO_LARGE", "The order amount is too large.");
+  const coupon = await coupons.getDiscount(client, couponCode, userId, subtotalCents, groups);
+  const merchandiseDiscount = coupon && !coupon.shipping ? coupon.discount : 0;
+  const deliveryDiscount = coupon?.shipping ? coupon.discount : 0;
+  const eligibleLines = coupon?.sellerId ? sellers.get(coupon.sellerId).lines : lines;
+  const allocations = merchandiseDiscount ? coupons.allocateDiscount(eligibleLines, merchandiseDiscount) : new Map();
+  const total = subtotalCents + deliveryCents - merchandiseDiscount - deliveryDiscount;
+  if (total <= 0) fail(422, "COUPON_AMOUNT_UNSUPPORTED", "Maya Checkout requires an amount greater than zero.");
+  let remainingDeliveryDiscount = deliveryDiscount;
+  for (const group of groups) {
+    group.merchandiseDiscount = group.lines.reduce((sum, line) => sum + (allocations.get(line.product.id) ?? 0), 0);
+    group.deliveryDiscount = !coupon?.sellerId || coupon.sellerId === group.sellerId
+      ? Math.min(group.deliveryCents, remainingDeliveryDiscount) : 0;
+    remainingDeliveryDiscount -= group.deliveryDiscount;
+    group.total = group.subtotalCents + group.deliveryCents - group.merchandiseDiscount - group.deliveryDiscount;
+  }
+  const breakdown = groups.map(group => ({
+    seller_id: group.sellerId, seller_name: group.name, subtotal: formatMoney(group.subtotalCents),
+    discount_amount: formatMoney(group.merchandiseDiscount), delivery_fee: formatMoney(group.deliveryCents),
+    delivery_discount_amount: formatMoney(group.deliveryDiscount), total_amount: formatMoney(group.total),
+    items: group.lines.map(({ product, quantity, priceCents, lineCents }) => ({
+      id: product.id, product_id: product.id, name: product.name, unit: product.unit, quantity,
+      unit_price: formatMoney(priceCents), line_total: formatMoney(lineCents), image_url: product.image_url,
+      stock_quantity: product.stock_quantity
+    }))
+  }));
+  const summary = {
+    address_id: addressId, currency: "PHP", coupon_code: coupon?.code ?? null,
+    coupon_title: coupon?.title ?? null, coupon_kind: coupon?.kind ?? null,
+    subtotal: formatMoney(subtotalCents), discount_amount: formatMoney(merchandiseDiscount),
+    delivery_fee: formatMoney(deliveryCents), delivery_discount_amount: formatMoney(deliveryDiscount),
+    total_savings: formatMoney(merchandiseDiscount + deliveryDiscount), total_amount: formatMoney(total), sellers: breakdown
+  };
+  const quoteVersion = createHash("sha256").update(JSON.stringify([userId, summary])).digest("hex");
+  return { summary: { ...summary, quote_version: quoteVersion }, coupon, allocations, groups };
+}
+
+async function quoteCheckout(userId, addressId, couponCode) {
+  return database.withTransaction(async client => {
+    const cart = await loadCheckoutCart(client, userId, addressId);
+    return (await priceCart(client, userId, addressId, couponCode, cart)).summary;
+  });
+}
+
 async function createCheckoutOrder(
   userId,
   addressId,
-  idempotencyKey
+  idempotencyKey,
+  couponCode = null,
+  quoteVersion = null
 ) {
   if (
     !userId ||
@@ -516,7 +736,13 @@ async function createCheckoutOrder(
               order_number,
               total_amount,
               status,
-              address_id
+              address_id,
+              coupon_code,
+              subtotal,
+              discount_amount,
+              delivery_fee,
+              delivery_discount_amount,
+              checkout_quote_version
 
            FROM public.orders
 
@@ -534,12 +760,13 @@ async function createCheckoutOrder(
         const order = existing.rows[0];
 
         if (
-          order.address_id !== addressId
+          order.address_id !== addressId || (order.coupon_code ?? null) !== couponCode ||
+          (quoteVersion && order.checkout_quote_version !== quoteVersion)
         ) {
           fail(
             409,
             "IDEMPOTENCY_KEY_CONFLICT",
-            "This checkout key was already used with another delivery address."
+            "This checkout key was already used with another address or coupon."
           );
         }
 
@@ -555,165 +782,22 @@ async function createCheckoutOrder(
           status:
             order.status,
 
+          subtotal: order.subtotal,
+          discount_amount: order.discount_amount,
+          delivery_fee: order.delivery_fee,
+          delivery_discount_amount: order.delivery_discount_amount,
+          quote_version: order.checkout_quote_version,
+          coupon_code: order.coupon_code ?? null,
           already_created: true
         };
       }
 
-      // Validate address ownership.
-
-      const address =
-        await client.query(
-          `SELECT id
-
-           FROM public.addresses
-
-           WHERE id = $1
-
-             AND user_id = $2
-
-           FOR SHARE`,
-
-          [
-            addressId,
-            userId
-          ]
-        );
-
-      if (!address.rowCount) {
-        fail(
-          404,
-          "ADDRESS_NOT_FOUND",
-          "Delivery address not found."
-        );
+      const cart = await loadCheckoutCart(client, userId, addressId);
+      const { cartId, lines } = cart;
+      const { summary, coupon, allocations, groups } = await priceCart(client, userId, addressId, couponCode, cart);
+      if (quoteVersion && summary.quote_version !== quoteVersion) {
+        throw new ApiError(409, "CHECKOUT_QUOTE_CHANGED", "Your quote changed. Review the updated amount before paying.", summary);
       }
-
-      // Lock customer cart.
-
-      const cartResult =
-        await client.query(
-          `SELECT id
-
-           FROM public.carts
-
-           WHERE user_id = $1
-
-           FOR UPDATE`,
-
-          [userId]
-        );
-
-      if (!cartResult.rowCount) {
-        fail(
-          400,
-          "EMPTY_CART",
-          "Cart is empty."
-        );
-      }
-
-      if (cartResult.rowCount !== 1) {
-        fail(
-          409,
-          "CART_REVIEW_REQUIRED",
-          "Multiple shopping carts require review."
-        );
-      }
-
-      const cartId =
-        cartResult.rows[0].id;
-
-      // Lock cart contents.
-
-      const cartItems =
-        await client.query(
-          `SELECT
-              product_id,
-              quantity
-
-           FROM public.cart_items
-
-           WHERE cart_id = $1
-
-           ORDER BY product_id, id
-
-           FOR UPDATE`,
-
-          [cartId]
-        );
-
-      if (!cartItems.rowCount) {
-        fail(
-          400,
-          "EMPTY_CART",
-          "Cart is empty."
-        );
-      }
-
-      const consolidated =
-        consolidateCartItems(
-          cartItems.rows
-        );
-
-      const productIds =
-        consolidated.map(
-          item => item.product_id
-        );
-
-      // Lock product records in
-      // deterministic UUID order.
-
-      const productsResult =
-        await client.query(
-          `SELECT
-              p.id,
-              p.name,
-              p.unit,
-              p.price,
-              p.stock_quantity,
-              p.status,
-              p.seller_id,
-              p.minimum_order_quantity,
-              p.expiry_date,
-
-              s.verification_status
-                AS seller_verification_status,
-
-              (
-                p.expiry_date IS NOT NULL
-
-                AND p.expiry_date::date <
-                  (
-                    NOW() AT TIME ZONE
-                    'Asia/Manila'
-                  )::date
-              ) AS is_expired
-
-           FROM public.products p
-
-           JOIN public.seller_profiles s
-             ON s.id = p.seller_id
-
-           WHERE p.id = ANY($1::uuid[])
-
-           ORDER BY p.id
-
-           FOR UPDATE OF p
-
-           FOR SHARE OF s`,
-
-          [productIds]
-        );
-
-      const {
-        lines,
-        subtotalCents
-      } = buildOrderLines(
-        consolidated,
-
-        productsResult.rows
-      );
-
-      const subtotal =
-        formatMoney(subtotalCents);
 
       const orderNumber =
         `F2F-${randomUUID()}`;
@@ -731,7 +815,10 @@ async function createCheckoutOrder(
               delivery_fee,
               total_amount,
               status,
-              idempotency_key
+              idempotency_key,
+              coupon_code,
+              delivery_discount_amount,
+              checkout_quote_version
            )
 
            VALUES (
@@ -739,18 +826,26 @@ async function createCheckoutOrder(
               $2,
               $3,
               $4,
-              0,
-              0,
-              $4,
+              $6,
+              $9,
+              $7,
               'PENDING',
-              $5
+              $5,
+              $8,
+              $10,
+              $11
            )
 
            RETURNING
               id,
               order_number,
               total_amount,
-              status`,
+              status,
+              subtotal,
+              discount_amount,
+              delivery_fee,
+              coupon_code,
+              delivery_discount_amount`,
 
           [
             orderNumber,
@@ -759,9 +854,15 @@ async function createCheckoutOrder(
 
             addressId,
 
-            subtotal,
+            summary.subtotal,
 
-            idempotencyKey
+            idempotencyKey,
+            summary.discount_amount,
+            summary.total_amount,
+            couponCode,
+            summary.delivery_fee,
+            summary.delivery_discount_amount,
+            summary.quote_version
           ]
         );
 
@@ -774,41 +875,12 @@ async function createCheckoutOrder(
       const order =
         orderResult.rows[0];
 
-      // Group products by seller.
-
-      const grouped = new Map();
-
-      for (const line of lines) {
-        const sellerId =
-          line.product.seller_id;
-
-        if (!grouped.has(sellerId)) {
-          grouped.set(
-            sellerId,
-            []
-          );
-        }
-
-        grouped.get(sellerId)
-          .push(line);
-      }
+      if (coupon) await coupons.recordRedemption(client, coupon, order.id);
 
       // Create seller orders and order items.
 
-      for (
-        const [sellerId, sellerLines]
-        of grouped
-      ) {
-        const sellerCents =
-          sellerLines.reduce(
-            (sum, line) =>
-              sum + line.lineCents,
-
-            0
-          );
-
-        const sellerTotal =
-          formatMoney(sellerCents);
+      for (const group of groups) {
+        const { sellerId, lines: sellerLines } = group;
 
         const sellerOrderResult =
           await client.query(
@@ -817,15 +889,17 @@ async function createCheckoutOrder(
                 seller_id,
                 subtotal,
                 delivery_fee,
-                total_amount
+                total_amount,
+                delivery_discount_amount
              )
 
              VALUES (
                 $1,
                 $2,
                 $3,
-                0,
-                $3
+                $4,
+                $5,
+                $6
              )
 
              RETURNING id`,
@@ -835,7 +909,10 @@ async function createCheckoutOrder(
 
               sellerId,
 
-              sellerTotal
+              formatMoney(group.subtotalCents),
+              formatMoney(group.deliveryCents),
+              formatMoney(group.total),
+              formatMoney(group.deliveryDiscount)
             ]
           );
 
@@ -862,7 +939,8 @@ async function createCheckoutOrder(
                 unit,
                 quantity,
                 unit_price,
-                subtotal
+                subtotal,
+                discount_amount
              )
 
              VALUES (
@@ -872,7 +950,8 @@ async function createCheckoutOrder(
                 $4,
                 $5,
                 $6,
-                $7
+                $7,
+                $8
              )`,
 
             [
@@ -892,7 +971,8 @@ async function createCheckoutOrder(
 
               formatMoney(
                 line.lineCents
-              )
+              ),
+              formatMoney(allocations.get(product.id) ?? 0)
             ]
           );
         }
@@ -926,6 +1006,7 @@ async function createCheckoutOrder(
       return {
         ...order,
 
+        quote_version: summary.quote_version,
         already_created: false
       };
     }
@@ -938,6 +1019,7 @@ async function createCheckoutOrder(
 
 module.exports = {
   createCheckoutOrder,
+  quoteCheckout,
 
   toCentavos,
 
